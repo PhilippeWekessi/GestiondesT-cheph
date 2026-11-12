@@ -34,7 +34,9 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
     _titleCtrl = TextEditingController(text: t?.title ?? '');
     _contentCtrl = TextEditingController(text: t?.content ?? '');
     _date = t?.date;
-    _dateCtrl = TextEditingController(text: t != null ? _fmt.format(t.date) : '');
+    _dateCtrl = TextEditingController(
+      text: t != null ? _fmt.format(t.date) : '',
+    );
     _priority = t?.priority ?? Priority.high;
   }
 
@@ -93,9 +95,9 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(errorMessage(e))),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(errorMessage(e))));
     }
   }
 

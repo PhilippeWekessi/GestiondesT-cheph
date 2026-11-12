@@ -1,10 +1,11 @@
 import 'dart:convert';
 
-import 'package:http/http.dart' as http;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
 
 import '../models/user_profile.dart';
 import 'api_config.dart';
+import 'jwt_utils.dart';
 
 class AuthException implements Exception {
   final String message;
@@ -42,7 +43,10 @@ class AuthService {
       final session = jsonDecode(rawSession) as Map<String, dynamic>;
       final token = session['token'] as String?;
       final user = session['user'] as Map<String, dynamic>?;
-      if (token == null || token.isEmpty || user == null) {
+      if (token == null ||
+          token.isEmpty ||
+          user == null ||
+          isJwtExpired(token)) {
         await logout();
         return false;
       }
@@ -100,6 +104,18 @@ class AuthService {
     String path,
     Map<String, String> payload,
   ) async {
+    final decoded = await _post(path, payload);
+    if (decoded['token'] is! String ||
+        decoded['user'] is! Map<String, dynamic>) {
+      throw const AuthException('Réponse inattendue du serveur');
+    }
+    return decoded;
+  }
+
+  Future<Map<String, dynamic>> _post(
+    String path,
+    Map<String, String> payload,
+  ) async {
     late final http.Response response;
     try {
       response = await http
@@ -137,12 +153,36 @@ class AuthService {
       );
     }
 
-    if (decoded is! Map<String, dynamic> ||
-        decoded['token'] is! String ||
-        decoded['user'] is! Map<String, dynamic>) {
+    if (decoded is! Map<String, dynamic>) {
       throw const AuthException('Réponse inattendue du serveur');
     }
     return decoded;
+  }
+
+  Future<String> requestPasswordReset(String email) async {
+    final response = await _post('forgot-password', {'email': email});
+    final message = response['message'];
+    if (message is! String) {
+      throw const AuthException('Réponse inattendue du serveur');
+    }
+    return message;
+  }
+
+  Future<String> resetPassword({
+    required String email,
+    required String code,
+    required String newPassword,
+  }) async {
+    final response = await _post('reset-password', {
+      'email': email,
+      'code': code,
+      'newPassword': newPassword,
+    });
+    final message = response['message'];
+    if (message is! String) {
+      throw const AuthException('Réponse inattendue du serveur');
+    }
+    return message;
   }
 
   Future<void> logout() async {

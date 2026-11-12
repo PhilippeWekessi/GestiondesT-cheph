@@ -71,12 +71,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
       phone: _phoneCtrl.text.trim(),
       photoPath: _photoPath,
     );
-    // TODO (livrable API) : envoyer les modifications (et le nouveau mot de passe s'il est rempli)
-
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Profil mis à jour')),
     );
-    Navigator.pop(context); // retour à la liste
+    Navigator.pop(context);
   }
 
   String? _required(String? v, String message) =>

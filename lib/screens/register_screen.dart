@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/auth_service.dart';
 import '../widgets/password_field.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -17,6 +18,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _phoneCtrl = TextEditingController();
   final _pwdCtrl = TextEditingController();
   final _pwd2Ctrl = TextEditingController();
+  bool _submitting = false;
 
   @override
   void dispose() {
@@ -32,13 +34,29 @@ class _RegisterScreenState extends State<RegisterScreen> {
   String? _required(String? v, String message) =>
       (v == null || v.trim().isEmpty) ? message : null;
 
-  void _register() {
+  Future<void> _register() async {
     if (!_formKey.currentState!.validate()) return;
-    // TODO (livrable API) : appeler l'API d'inscription
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Inscription réussie ! Connectez-vous.')),
-    );
-    Navigator.pop(context); // retour à la connexion
+    setState(() => _submitting = true);
+    try {
+      await AuthService().register(
+        fullName: '${_lastNameCtrl.text.trim()} ${_firstNameCtrl.text.trim()}',
+        phone: _phoneCtrl.text.trim(),
+        email: _emailCtrl.text.trim(),
+        password: _pwdCtrl.text,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Inscription réussie ! Connectez-vous.')),
+      );
+      Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is AuthException ? e.message : e.toString())),
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   @override
@@ -130,8 +148,17 @@ class _RegisterScreenState extends State<RegisterScreen> {
               ),
               const SizedBox(height: 24),
               FilledButton(
-                onPressed: _register,
-                child: const Text("S'inscrire"),
+                onPressed: _submitting ? null : _register,
+                child: _submitting
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text("S'inscrire"),
               ),
               const SizedBox(height: 8),
               TextButton(

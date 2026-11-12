@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../main.dart';
+import '../services/auth_service.dart';
 import '../widgets/password_field.dart';
 import 'forgot_password_screen.dart';
 import 'register_screen.dart';
@@ -17,6 +18,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailCtrl = TextEditingController();
   final _pwdCtrl = TextEditingController();
+  bool _submitting = false;
 
   @override
   void dispose() {
@@ -25,13 +27,27 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  void _login() {
+  Future<void> _login() async {
     if (!_formKey.currentState!.validate()) return;
-    // TODO (livrable API) : appeler l'API d'authentification
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (_) => const TaskListScreen()),
-    );
+    setState(() => _submitting = true);
+    try {
+      await AuthService().login(
+        email: _emailCtrl.text.trim(),
+        password: _pwdCtrl.text,
+      );
+      if (!mounted) return;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const TaskListScreen()),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is AuthException ? e.message : e.toString())),
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   @override
@@ -103,8 +119,17 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 8),
                   FilledButton(
-                    onPressed: _login,
-                    child: const Text('Se connecter'),
+                    onPressed: _submitting ? null : _login,
+                    child: _submitting
+                        ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text('Se connecter'),
                   ),
                   const SizedBox(height: 8),
                   TextButton(

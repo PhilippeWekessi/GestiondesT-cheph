@@ -1,0 +1,16 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Install and build task API",
+			"type": "shell",
+			"command": "cmd",
+			"args": [
+				"/c",
+				"npm --prefix task_apis install && npm --prefix task_apis run build"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		}
+	]
+}

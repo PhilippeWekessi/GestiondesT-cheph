@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../main.dart';
 import '../models/task.dart';
 import '../models/user_profile.dart';
+import '../services/auth_service.dart';
 import '../services/task_service.dart';
 import '../widgets/priority_badge.dart';
 import '../widgets/user_avatar.dart';
@@ -72,6 +73,24 @@ class _TaskListScreenState extends State<TaskListScreen> {
     if (changed == true) _load();
   }
 
+  Future<void> _logout() async {
+    try {
+      await AuthService().logout();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is AuthException ? e.message : e.toString())),
+      );
+      return;
+    }
+    if (!mounted) return;
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      (route) => false,
+    );
+  }
+
   Widget _buildBody() {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
@@ -123,7 +142,10 @@ class _TaskListScreenState extends State<TaskListScreen> {
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           border: Border(
-                            left: BorderSide(color: task.priority.color, width: 6),
+                            left: BorderSide(
+                              color: task.priority.color,
+                              width: 6,
+                            ),
                           ),
                         ),
                         child: Column(
@@ -173,11 +195,7 @@ class _TaskListScreenState extends State<TaskListScreen> {
           IconButton(
             tooltip: 'Déconnexion',
             icon: const Icon(Icons.logout),
-            onPressed: () => Navigator.pushAndRemoveUntil(
-              context,
-              MaterialPageRoute(builder: (_) => const LoginScreen()),
-              (route) => false,
-            ),
+            onPressed: _logout,
           ),
         ],
       ),

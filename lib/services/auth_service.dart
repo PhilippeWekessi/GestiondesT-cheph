@@ -1,0 +1,157 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import '../models/user_profile.dart';
+import 'api_config.dart';
+
+class AuthException implements Exception {
+  final String message;
+  const AuthException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+class AuthService {
+  AuthService._();
+
+  static final AuthService instance = AuthService._();
+  factory AuthService() => instance;
+
+  static const _storage = FlutterSecureStorage();
+  static const _sessionKey = 'auth_session';
+
+  String? _token;
+  String? get token => _token;
+  bool get isAuthenticated => _token != null && _token!.isNotEmpty;
+
+  Uri _uri(String path) => Uri.parse('${ApiConfig.baseUrl}/auths/$path');
+
+  Future<bool> restoreSession() async {
+    String? rawSession;
+    try {
+      rawSession = await _storage.read(key: _sessionKey);
+    } catch (error) {
+      throw AuthException('Impossible de restaurer la session : $error');
+    }
+    if (rawSession == null) return false;
+
+    try {
+      final session = jsonDecode(rawSession) as Map<String, dynamic>;
+      final token = session['token'] as String?;
+      final user = session['user'] as Map<String, dynamic>?;
+      if (token == null || token.isEmpty || user == null) {
+        await logout();
+        return false;
+      }
+
+      _token = token;
+      currentUser.value = UserProfile.fromJson(user);
+      return true;
+    } on FormatException {
+      await logout();
+      return false;
+    } on TypeError {
+      await logout();
+      return false;
+    }
+  }
+
+  Future<void> register({
+    required String fullName,
+    required String phone,
+    required String email,
+    required String password,
+  }) async {
+    await _request('register', {
+      'fullName': fullName,
+      'phone': phone,
+      'email': email,
+      'password': password,
+    });
+  }
+
+  Future<void> login({
+    required String email,
+    required String password,
+  }) async {
+    final session = await _request('login', {
+      'email': email,
+      'password': password,
+    });
+    final user = session['user'] as Map<String, dynamic>;
+    final token = session['token'] as String;
+
+    try {
+      await _storage.write(
+        key: _sessionKey,
+        value: jsonEncode({'token': token, 'user': user}),
+      );
+    } catch (error) {
+      throw AuthException('Impossible de sauvegarder la session : $error');
+    }
+    _token = token;
+    currentUser.value = UserProfile.fromJson(user);
+  }
+
+  Future<Map<String, dynamic>> _request(
+    String path,
+    Map<String, String> payload,
+  ) async {
+    late final http.Response response;
+    try {
+      response = await http
+          .post(
+            _uri(path),
+            headers: const {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 10));
+    } on AuthException {
+      rethrow;
+    } catch (_) {
+      throw const AuthException('Impossible de joindre le serveur');
+    }
+
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(response.body);
+    } on FormatException {
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw AuthException('Erreur serveur (${response.statusCode})');
+      }
+      throw const AuthException('Réponse inattendue du serveur');
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final message = decoded is Map<String, dynamic>
+          ? decoded['message']
+          : null;
+      throw AuthException(
+        message is String ? message : 'Erreur serveur (${response.statusCode})',
+      );
+    }
+
+    if (decoded is! Map<String, dynamic> ||
+        decoded['token'] is! String ||
+        decoded['user'] is! Map<String, dynamic>) {
+      throw const AuthException('Réponse inattendue du serveur');
+    }
+    return decoded;
+  }
+
+  Future<void> logout() async {
+    try {
+      await _storage.delete(key: _sessionKey);
+    } catch (error) {
+      throw AuthException('Impossible de supprimer la session : $error');
+    }
+    _token = null;
+    currentUser.value = UserProfile.empty;
+  }
+}

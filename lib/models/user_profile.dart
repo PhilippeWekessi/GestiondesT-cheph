@@ -15,6 +15,30 @@ class UserProfile {
     this.photoPath,
   });
 
+  static const empty = UserProfile(
+    lastName: '',
+    firstName: '',
+    email: '',
+    phone: '',
+  );
+
+  factory UserProfile.fromJson(Map<String, dynamic> json) {
+    final fullName = (json['fullName'] ?? '').toString().trim();
+    final nameParts = fullName.split(RegExp(r'\s+'));
+    return UserProfile(
+      lastName: nameParts.isEmpty ? '' : nameParts.first,
+      firstName: nameParts.length < 2 ? '' : nameParts.skip(1).join(' '),
+      email: (json['email'] ?? '').toString(),
+      phone: (json['phone'] ?? '').toString(),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'fullName': '$lastName $firstName'.trim(),
+        'email': email,
+        'phone': phone,
+      };
+
   String get initials {
     final f = firstName.isNotEmpty ? firstName[0] : '';
     final l = lastName.isNotEmpty ? lastName[0] : '';
@@ -38,12 +62,6 @@ class UserProfile {
   }
 }
 
-/// Utilisateur connecté (en mémoire pour l'instant, remplacé par l'API plus tard)
 final ValueNotifier<UserProfile> currentUser = ValueNotifier(
-  const UserProfile(
-    lastName: 'WEKESSI',
-    firstName: 'Philippe',
-    email: 'philippe@mail.com',
-    phone: '+229 00000000',
-  ),
+  UserProfile.empty,
 );

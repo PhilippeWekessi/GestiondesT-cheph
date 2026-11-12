@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/task.dart';
+import 'api_config.dart';
+import 'auth_service.dart';
 
 class ApiException implements Exception {
   final String message;
@@ -18,25 +19,24 @@ String errorMessage(Object e) =>
     e is ApiException ? e.message : 'Une erreur est survenue';
 
 class TaskService {
-  /// Choisit automatiquement l'adresse selon la plateforme.
-  /// Téléphone réel : remplace par l'IP de ton PC (ex : 'http://192.168.1.10:3000')
-  static String get baseUrl {
-    if (kIsWeb) return 'http://localhost:3000';
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2:3000'; // émulateur Android
-    }
-    return 'http://localhost:3000'; // Windows, iOS simulateur
-  }
-
   static const String _tasksPath = '/task';
 
   static const Duration _timeout = Duration(seconds: 10);
-  static const Map<String, String> _headers = {
+  static const Map<String, String> _baseHeaders = {
     'Content-Type': 'application/json',
     'Accept': 'application/json',
   };
 
-  Uri _uri([String suffix = '']) => Uri.parse('$baseUrl$_tasksPath$suffix');
+  Uri _uri([String suffix = '']) =>
+      Uri.parse('${ApiConfig.baseUrl}$_tasksPath$suffix');
+
+  Map<String, String> _headers() {
+    final token = AuthService().token;
+    return {
+      ..._baseHeaders,
+      if (token != null) 'Authorization': 'Bearer $token',
+    };
+  }
 
   Future<http.Response> _send(Future<http.Response> Function() request) async {
     try {
@@ -65,7 +65,8 @@ class TaskService {
 
   /// Lire : récupérer la liste des tâches
   Future<List<Task>> getTasks() async {
-    final res = await _send(() => http.get(_uri(), headers: _headers));
+    final headers = _headers();
+    final res = await _send(() => http.get(_uri(), headers: headers));
     final body = jsonDecode(res.body);
     final list =
         body is List ? body : (body is Map ? (body['data'] as List? ?? []) : []);
@@ -74,30 +75,29 @@ class TaskService {
 
   /// Créer une tâche
   Future<Task> createTask(Task task) async {
+    final headers = _headers();
     final res = await _send(
-      () => http.post(_uri(), headers: _headers, body: jsonEncode(task.toJson())),
+      () => http.post(_uri(), headers: headers, body: jsonEncode(task.toJson())),
     );
     return Task.fromJson(_asMap(jsonDecode(res.body)));
   }
 
   /// Modifier une tâche (PATCH, confirmé par Swagger)
   Future<Task> updateTask(Task task) async {
+    final headers = _headers();
     final res = await _send(
       () => http.patch(
         _uri('/${task.id}'),
-        headers: _headers,
+        headers: headers,
         body: jsonEncode(task.toJson()),
       ),
     );
-    try {
-      return Task.fromJson(_asMap(jsonDecode(res.body)));
-    } catch (_) {
-      return task; // l'API n'a pas renvoyé la tâche : on garde la nôtre
-    }
+    return Task.fromJson(_asMap(jsonDecode(res.body)));
   }
 
   /// Supprimer une tâche
   Future<void> deleteTask(String id) async {
-    await _send(() => http.delete(_uri('/$id'), headers: _headers));
+    final headers = _headers();
+    await _send(() => http.delete(_uri('/$id'), headers: headers));
   }
 }

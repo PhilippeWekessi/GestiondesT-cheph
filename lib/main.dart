@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
+import 'services/auth_service.dart';
 import 'screens/login_screen.dart';
+import 'screens/task_list_screen.dart';
 
 const Color kPrimary = Color(0xFF3F51B5);
 const Color kBackground = Color(0xFFF4F6FB);
@@ -9,11 +11,14 @@ const Color kBackground = Color(0xFFF4F6FB);
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('fr_FR');
-  runApp(const GestionTachesApp());
+  final hasSession = await AuthService().restoreSession();
+  runApp(GestionTachesApp(hasSession: hasSession));
 }
 
 class GestionTachesApp extends StatelessWidget {
-  const GestionTachesApp({super.key});
+  const GestionTachesApp({super.key, this.hasSession = false});
+
+  final bool hasSession;
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +59,7 @@ class GestionTachesApp extends StatelessWidget {
           ),
         ),
       ),
-      home: const LoginScreen(),
+      home: hasSession ? const TaskListScreen() : const LoginScreen(),
     );
   }
 }

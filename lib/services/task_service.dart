@@ -9,7 +9,10 @@ import 'auth_service.dart';
 
 class ApiException implements Exception {
   final String message;
-  const ApiException(this.message);
+  final int? statusCode;
+  const ApiException(this.message, {this.statusCode});
+
+  bool get isUnauthorized => statusCode == 401;
 
   @override
   String toString() => message;
@@ -42,7 +45,12 @@ class TaskService {
     try {
       final res = await request().timeout(_timeout);
       if (res.statusCode < 200 || res.statusCode >= 300) {
-        throw ApiException('Erreur serveur (${res.statusCode})');
+        throw ApiException(
+          res.statusCode == 401
+              ? 'Session expirée, reconnectez-vous'
+              : 'Erreur serveur (${res.statusCode})',
+          statusCode: res.statusCode,
+        );
       }
       return res;
     } on ApiException {

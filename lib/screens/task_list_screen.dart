@@ -5,6 +5,8 @@ import '../main.dart';
 import '../models/task.dart';
 import '../models/user_profile.dart';
 import '../services/auth_service.dart';
+import '../services/task_cache.dart';
+import '../services/task_repository.dart';
 import '../services/task_service.dart';
 import '../widgets/priority_badge.dart';
 import '../widgets/user_avatar.dart';
@@ -22,10 +24,11 @@ class TaskListScreen extends StatefulWidget {
 
 class _TaskListScreenState extends State<TaskListScreen> {
   final DateFormat _fmt = DateFormat('d MMM y, HH:mm', 'fr_FR');
-  final TaskService _service = TaskService();
+  final TaskRepository _repository = TaskRepository();
 
   List<Task> _tasks = [];
   bool _loading = true;
+  bool _offline = false;
   String? _error;
 
   @override
@@ -40,19 +43,44 @@ class _TaskListScreenState extends State<TaskListScreen> {
       _error = null;
     });
     try {
-      final tasks = await _service.getTasks();
+      final result = await _repository.getTasks();
       if (!mounted) return;
       setState(() {
-        _tasks = tasks;
+        _tasks = result.tasks;
+        _offline = result.fromCache;
         _loading = false;
+        if (result.fromCache && result.tasks.isEmpty) {
+          _error = 'Aucune connexion et aucune donnée enregistrée sur cet appareil';
+        }
       });
     } catch (e) {
       if (!mounted) return;
+      if (e is ApiException && e.isUnauthorized) {
+        await _sessionExpired();
+        return;
+      }
       setState(() {
         _error = errorMessage(e);
         _loading = false;
       });
     }
+  }
+
+  /// Token expiré : on nettoie et on renvoie à la connexion
+  Future<void> _sessionExpired() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    try {
+      await TaskCache().clear();
+      await AuthService().logout();
+    } catch (_) {}
+    navigator.pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      (route) => false,
+    );
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Session expirée, reconnectez-vous')),
+    );
   }
 
   /// Liste -> écran d'ajout
@@ -75,6 +103,7 @@ class _TaskListScreenState extends State<TaskListScreen> {
 
   Future<void> _logout() async {
     try {
+      await TaskCache().clear(); // avant logout : on a encore l'utilisateur
       await AuthService().logout();
     } catch (e) {
       if (!mounted) return;
@@ -91,7 +120,27 @@ class _TaskListScreenState extends State<TaskListScreen> {
     );
   }
 
-  Widget _buildBody() {
+  Widget _offlineBanner() {
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFFFFF3E0),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: const Row(
+        children: [
+          Icon(Icons.cloud_off, size: 18, color: Color(0xFFFB8C00)),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              "Mode hors ligne : tâches enregistrées sur l'appareil",
+              style: TextStyle(fontSize: 13),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildList() {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -127,7 +176,7 @@ class _TaskListScreenState extends State<TaskListScreen> {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(14),
               itemCount: _tasks.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 10),
+              separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
                 final task = _tasks[index];
                 return ClipRRect(
@@ -199,7 +248,12 @@ class _TaskListScreenState extends State<TaskListScreen> {
           ),
         ],
       ),
-      body: _buildBody(),
+      body: Column(
+        children: [
+          if (_offline) _offlineBanner(),
+          Expanded(child: _buildList()),
+        ],
+      ),
       floatingActionButton: FloatingActionButton(
         onPressed: _openAdd,
         backgroundColor: kPrimary,

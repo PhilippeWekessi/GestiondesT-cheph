@@ -25,17 +25,34 @@ class TaskListScreen extends StatefulWidget {
 class _TaskListScreenState extends State<TaskListScreen> {
   final DateFormat _fmt = DateFormat('d MMM y, HH:mm', 'fr_FR');
   final TaskRepository _repository = TaskRepository();
+  final TextEditingController _searchCtrl = TextEditingController();
 
   List<Task> _tasks = [];
   bool _loading = true;
   bool _offline = false;
   String? _error;
 
+  String _query = ''; // recherche par titre
+  Priority? _filter; // null = toutes les priorités
+
   @override
   void initState() {
     super.initState();
     _load();
   }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  /// Tâches après application de la recherche et du filtre
+  List<Task> get _visibleTasks => _tasks.where((t) {
+        final matchTitle = _query.isEmpty || t.title.toLowerCase().contains(_query);
+        final matchPriority = _filter == null || t.priority == _filter;
+        return matchTitle && matchPriority;
+      }).toList();
 
   Future<void> _load() async {
     setState(() {
@@ -140,6 +157,61 @@ class _TaskListScreenState extends State<TaskListScreen> {
     );
   }
 
+  /// Puce de filtre (Toutes / Élevée / Moyenne / Basse)
+  Widget _chip(String label, Priority? value, Color color) {
+    final selected = _filter == value;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        showCheckmark: false,
+        selectedColor: color,
+        labelStyle: TextStyle(color: selected ? Colors.white : Colors.black87),
+        onSelected: (_) => setState(() => _filter = value),
+      ),
+    );
+  }
+
+  /// Barre de recherche + filtres de priorité
+  Widget _searchAndFilters() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+      child: Column(
+        children: [
+          TextField(
+            controller: _searchCtrl,
+            onChanged: (v) => setState(() => _query = v.trim().toLowerCase()),
+            decoration: InputDecoration(
+              hintText: 'Rechercher une tâche par titre',
+              prefixIcon: const Icon(Icons.search),
+              isDense: true,
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.clear),
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        setState(() => _query = '');
+                      },
+                    ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _chip('Toutes', null, kPrimary),
+                for (final p in Priority.values) _chip(p.label, p, p.color),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildList() {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
@@ -163,22 +235,30 @@ class _TaskListScreenState extends State<TaskListScreen> {
       );
     }
 
+    final tasks = _visibleTasks;
+
     return RefreshIndicator(
       onRefresh: _load,
-      child: _tasks.isEmpty
+      child: tasks.isEmpty
           ? ListView(
-              children: const [
-                SizedBox(height: 200),
-                Center(child: Text('Aucune tâche pour le moment')),
+              children: [
+                const SizedBox(height: 160),
+                Center(
+                  child: Text(
+                    _tasks.isEmpty
+                        ? 'Aucune tâche pour le moment'
+                        : 'Aucune tâche ne correspond à votre recherche',
+                  ),
+                ),
               ],
             )
           : ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(14),
-              itemCount: _tasks.length,
+              itemCount: tasks.length,
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
-                final task = _tasks[index];
+                final task = tasks[index];
                 return ClipRRect(
                   borderRadius: BorderRadius.circular(12),
                   child: Material(
@@ -251,6 +331,7 @@ class _TaskListScreenState extends State<TaskListScreen> {
       body: Column(
         children: [
           if (_offline) _offlineBanner(),
+          if (!_loading && _error == null) _searchAndFilters(),
           Expanded(child: _buildList()),
         ],
       ),

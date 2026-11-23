@@ -1,7 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../models/user_profile.dart';
+import '../services/profile_photo_store.dart';
 import '../widgets/password_field.dart';
 import '../widgets/user_avatar.dart';
 
@@ -22,7 +25,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   late final TextEditingController _phoneCtrl;
   final _pwdCtrl = TextEditingController();
 
-  String? _photoPath;
+  Uint8List? _photoBytes;
 
   @override
   void initState() {
@@ -32,7 +35,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _firstNameCtrl = TextEditingController(text: u.firstName);
     _emailCtrl = TextEditingController(text: u.email);
     _phoneCtrl = TextEditingController(text: u.phone);
-    _photoPath = u.photoPath;
+    _photoBytes = u.photoBytes;
   }
 
   @override
@@ -52,7 +55,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
         maxWidth: 800,
         imageQuality: 85,
       );
-      if (file != null) setState(() => _photoPath = file.path);
+      if (file == null) return;
+      final bytes = await file.readAsBytes();
+      if (!mounted) return;
+      setState(() => _photoBytes = bytes);
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -61,16 +67,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  void _save() {
+  Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+
+    final accountEmail = currentUser.value.email;
+    final bytes = _photoBytes;
+    if (bytes != null) {
+      await ProfilePhotoStore.save(accountEmail, bytes);
+    }
 
     currentUser.value = UserProfile(
       lastName: _lastNameCtrl.text.trim(),
       firstName: _firstNameCtrl.text.trim(),
       email: _emailCtrl.text.trim(),
       phone: _phoneCtrl.text.trim(),
-      photoPath: _photoPath,
+      photoBytes: bytes,
     );
+
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Profil mis à jour')),
     );
@@ -86,7 +100,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final preview = currentUser.value.copyWith(
       lastName: _lastNameCtrl.text,
       firstName: _firstNameCtrl.text,
-      photoPath: _photoPath,
+      photoBytes: _photoBytes,
     );
 
     return Scaffold(

@@ -1,6 +1,3 @@
-import 'dart:io';
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../main.dart';
@@ -14,19 +11,12 @@ class UserAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final photo = user.photoPath;
-
-    ImageProvider? image;
-    if (photo != null) {
-      // Sur le web, image_picker renvoie une URL, pas un chemin de fichier
-      image = kIsWeb ? NetworkImage(photo) : FileImage(File(photo));
-    }
-
+    final bytes = user.photoBytes;
     return CircleAvatar(
       radius: radius,
       backgroundColor: const Color(0xFFCFD6EE),
-      backgroundImage: image,
-      child: image == null
+      backgroundImage: bytes != null ? MemoryImage(bytes) : null,
+      child: bytes == null
           ? Text(
               user.initials,
               style: TextStyle(

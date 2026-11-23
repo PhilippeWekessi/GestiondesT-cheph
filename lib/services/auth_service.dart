@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../models/user_profile.dart';
 import 'api_config.dart';
 import 'jwt_utils.dart';
+import 'profile_photo_store.dart';
 
 class AuthException implements Exception {
   final String message;
@@ -52,7 +53,10 @@ class AuthService {
       }
 
       _token = token;
-      currentUser.value = UserProfile.fromJson(user);
+      final profile = UserProfile.fromJson(user);
+      currentUser.value = profile.copyWith(
+        photoBytes: ProfilePhotoStore.load(profile.email),
+      );
       return true;
     } on FormatException {
       await logout();
@@ -97,7 +101,10 @@ class AuthService {
       throw AuthException('Impossible de sauvegarder la session : $error');
     }
     _token = token;
-    currentUser.value = UserProfile.fromJson(user);
+    final profile = UserProfile.fromJson(user);
+    currentUser.value = profile.copyWith(
+      photoBytes: ProfilePhotoStore.load(profile.email),
+    );
   }
 
   Future<Map<String, dynamic>> _request(

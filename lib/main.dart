@@ -4,6 +4,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'screens/login_screen.dart';
 import 'screens/task_list_screen.dart';
 import 'services/auth_service.dart';
+import 'services/profile_photo_store.dart';
 import 'services/task_cache.dart';
 
 const Color kPrimary = Color(0xFF3F51B5);
@@ -13,6 +14,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('fr_FR');
   await TaskCache.init();
+  await ProfilePhotoStore.init();
   final hasSession = await AuthService().restoreSession();
   runApp(GestionTachesApp(hasSession: hasSession));
 }

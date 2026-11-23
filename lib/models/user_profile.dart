@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 
 class UserProfile {
@@ -5,14 +7,14 @@ class UserProfile {
   final String firstName;
   final String email;
   final String phone;
-  final String? photoPath;
+  final Uint8List? photoBytes;
 
   const UserProfile({
     required this.lastName,
     required this.firstName,
     required this.email,
     required this.phone,
-    this.photoPath,
+    this.photoBytes,
   });
 
   static const empty = UserProfile(
@@ -50,14 +52,14 @@ class UserProfile {
     String? firstName,
     String? email,
     String? phone,
-    String? photoPath,
+    Uint8List? photoBytes,
   }) {
     return UserProfile(
       lastName: lastName ?? this.lastName,
       firstName: firstName ?? this.firstName,
       email: email ?? this.email,
       phone: phone ?? this.phone,
-      photoPath: photoPath ?? this.photoPath,
+      photoBytes: photoBytes ?? this.photoBytes,
     );
   }
 }

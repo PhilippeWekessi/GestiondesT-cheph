@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../main.dart';
 import '../services/auth_service.dart';
+import '../services/biometric_service.dart';
 import '../widgets/password_field.dart';
 import 'forgot_password_screen.dart';
 import 'register_screen.dart';
@@ -19,12 +20,39 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailCtrl = TextEditingController();
   final _pwdCtrl = TextEditingController();
   bool _submitting = false;
+  bool _biometricReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkBiometric();
+  }
 
   @override
   void dispose() {
     _emailCtrl.dispose();
     _pwdCtrl.dispose();
     super.dispose();
+  }
+
+  /// Le bouton biométrique n'apparaît que si la fonction est activée sur cet appareil
+  Future<void> _checkBiometric() async {
+    final bio = BiometricService();
+    final ready = await bio.isAvailable() && await bio.account() != null;
+    if (mounted) setState(() => _biometricReady = ready);
+  }
+
+  void _goToTasks() {
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const TaskListScreen()),
+    );
+  }
+
+  void _showError(Object e) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(e is AuthException ? e.message : e.toString())),
+    );
   }
 
   Future<void> _login() async {
@@ -36,15 +64,25 @@ class _LoginScreenState extends State<LoginScreen> {
         password: _pwdCtrl.text,
       );
       if (!mounted) return;
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const TaskListScreen()),
-      );
+      _goToTasks();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e is AuthException ? e.message : e.toString())),
-      );
+      _showError(e);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _loginWithBiometric() async {
+    setState(() => _submitting = true);
+    try {
+      await AuthService().loginWithBiometric();
+      if (!mounted) return;
+      _goToTasks();
+    } catch (e) {
+      if (!mounted) return;
+      _showError(e);
+      _checkBiometric(); // le jeton a peut-être été refusé : on revérifie
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -131,6 +169,14 @@ class _LoginScreenState extends State<LoginScreen> {
                           )
                         : const Text('Se connecter'),
                   ),
+                  if (_biometricReady) ...[
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: _submitting ? null : _loginWithBiometric,
+                      icon: const Icon(Icons.fingerprint),
+                      label: const Text('Se connecter avec la biométrie'),
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   TextButton(
                     onPressed: () => Navigator.push(

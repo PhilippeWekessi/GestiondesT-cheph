@@ -5,12 +5,14 @@ import 'package:http/http.dart' as http;
 
 import '../models/user_profile.dart';
 import 'api_config.dart';
+import 'biometric_service.dart';
 import 'jwt_utils.dart';
 import 'profile_photo_store.dart';
 
 class AuthException implements Exception {
   final String message;
-  const AuthException(this.message);
+  final int? statusCode;
+  const AuthException(this.message, {this.statusCode});
 
   @override
   String toString() => message;
@@ -89,6 +91,56 @@ class AuthService {
       'email': email,
       'password': password,
     });
+    await _startSession(session);
+  }
+
+  /// Connexion avec le visage ou l'empreinte
+  Future<void> loginWithBiometric() async {
+    final bio = BiometricService();
+    final account = await bio.account();
+    if (account == null) {
+      throw const AuthException("La connexion biométrique n'est pas activée");
+    }
+    final ok = await bio.authenticate('Connectez-vous à Gestion des Tâches');
+    if (!ok) throw const AuthException('Vérification biométrique annulée');
+
+    try {
+      final session = await _request('biometric/login', {
+        'email': account.email,
+        'deviceToken': account.deviceToken,
+      });
+      await _startSession(session);
+    } on AuthException catch (e) {
+      // Jeton refusé par le serveur : on désactive la fonction sur cet appareil
+      if (e.statusCode == 401) await bio.clear();
+      rethrow;
+    }
+  }
+
+  /// Active la connexion biométrique sur cet appareil (mot de passe demandé)
+  Future<void> enableBiometric(String password) async {
+    final res = await _post(
+      'biometric/enable',
+      {'password': password},
+      authorized: true,
+    );
+    final deviceToken = res['deviceToken'];
+    if (deviceToken is! String) {
+      throw const AuthException('Réponse inattendue du serveur');
+    }
+    await BiometricService().saveAccount(currentUser.value.email, deviceToken);
+  }
+
+  Future<void> disableBiometric() async {
+    try {
+      await _post('biometric/disable', {}, authorized: true);
+    } catch (_) {
+      // Même si le serveur est injoignable, l'appareil oublie son jeton
+    }
+    await BiometricService().clear();
+  }
+
+  Future<void> _startSession(Map<String, dynamic> session) async {
     final user = session['user'] as Map<String, dynamic>;
     final token = session['token'] as String;
 
@@ -109,7 +161,7 @@ class AuthService {
 
   Future<Map<String, dynamic>> _request(
     String path,
-    Map<String, String> payload,
+    Map<String, dynamic> payload,
   ) async {
     final decoded = await _post(path, payload);
     if (decoded['token'] is! String ||
@@ -121,22 +173,23 @@ class AuthService {
 
   Future<Map<String, dynamic>> _post(
     String path,
-    Map<String, String> payload,
-  ) async {
+    Map<String, dynamic> payload, {
+    bool authorized = false,
+  }) async {
     late final http.Response response;
     try {
       response = await http
           .post(
             _uri(path),
-            headers: const {
+            headers: {
               'Content-Type': 'application/json',
               'Accept': 'application/json',
+              if (authorized && _token != null)
+                'Authorization': 'Bearer $_token',
             },
             body: jsonEncode(payload),
           )
           .timeout(const Duration(seconds: 10));
-    } on AuthException {
-      rethrow;
     } catch (_) {
       throw const AuthException('Impossible de joindre le serveur');
     }
@@ -146,17 +199,20 @@ class AuthService {
       decoded = jsonDecode(response.body);
     } on FormatException {
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw AuthException('Erreur serveur (${response.statusCode})');
+        throw AuthException(
+          'Erreur serveur (${response.statusCode})',
+          statusCode: response.statusCode,
+        );
       }
       throw const AuthException('Réponse inattendue du serveur');
     }
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      final message = decoded is Map<String, dynamic>
-          ? decoded['message']
-          : null;
+      final message =
+          decoded is Map<String, dynamic> ? decoded['message'] : null;
       throw AuthException(
         message is String ? message : 'Erreur serveur (${response.statusCode})',
+        statusCode: response.statusCode,
       );
     }
 
@@ -192,6 +248,7 @@ class AuthService {
     return message;
   }
 
+  /// Déconnexion : la biométrie de l'appareil reste activée pour la reconnexion
   Future<void> logout() async {
     try {
       await _storage.delete(key: _sessionKey);

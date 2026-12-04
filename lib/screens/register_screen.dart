@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
+import '../utils/password_policy.dart';
 import '../widgets/password_field.dart';
+import '../widgets/password_strength_meter.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -126,12 +128,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 label: 'Mot de passe',
                 hint: '••••••••',
                 textInputAction: TextInputAction.next,
-                validator: (v) {
-                  if (v == null || v.isEmpty) return 'Le mot de passe est obligatoire';
-                  if (v.length < 6) return '6 caractères minimum';
-                  return null;
-                },
+                validator: validateNewPassword,
               ),
+              PasswordStrengthMeter(controller: _pwdCtrl),
               const SizedBox(height: 16),
               PasswordField(
                 controller: _pwd2Ctrl,

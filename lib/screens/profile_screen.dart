@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../models/user_profile.dart';
+import '../services/auth_service.dart';
+import '../services/biometric_service.dart';
 import '../services/profile_photo_store.dart';
+import '../utils/password_policy.dart';
 import '../widgets/password_field.dart';
 import '../widgets/user_avatar.dart';
 
@@ -26,6 +29,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _pwdCtrl = TextEditingController();
 
   Uint8List? _photoBytes;
+  bool _biometricAvailable = false;
+  bool _biometricEnabled = false;
+  bool _bioBusy = false;
 
   @override
   void initState() {
@@ -36,6 +42,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _emailCtrl = TextEditingController(text: u.email);
     _phoneCtrl = TextEditingController(text: u.phone);
     _photoBytes = u.photoBytes;
+    _loadBiometric();
   }
 
   @override
@@ -46,6 +53,81 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _phoneCtrl.dispose();
     _pwdCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadBiometric() async {
+    final bio = BiometricService();
+    final available = await bio.isAvailable();
+    final account = await bio.account();
+    final enabled = account != null &&
+        account.email.toLowerCase() == currentUser.value.email.toLowerCase();
+    if (!mounted) return;
+    setState(() {
+      _biometricAvailable = available;
+      _biometricEnabled = enabled;
+    });
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Future<String?> _askPassword() {
+    final ctrl = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Confirmez votre mot de passe'),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Mot de passe'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            child: const Text('Confirmer'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _toggleBiometric(bool value) async {
+    if (_bioBusy) return;
+    setState(() => _bioBusy = true);
+    try {
+      if (value) {
+        final password = await _askPassword();
+        if (password == null || password.isEmpty) return;
+        final ok = await BiometricService().authenticate(
+          'Confirmez avec votre visage ou votre empreinte',
+        );
+        if (!ok) {
+          _snack('Vérification biométrique annulée');
+          return;
+        }
+        await AuthService().enableBiometric(password);
+        if (mounted) setState(() => _biometricEnabled = true);
+        _snack('Connexion biométrique activée');
+      } else {
+        await AuthService().disableBiometric();
+        if (mounted) setState(() => _biometricEnabled = false);
+        _snack('Connexion biométrique désactivée');
+      }
+    } catch (e) {
+      _snack(e is AuthException ? e.message : 'Une erreur est survenue');
+    } finally {
+      if (mounted) setState(() => _bioBusy = false);
+    }
   }
 
   Future<void> _pickPhoto(ImageSource source) async {
@@ -60,10 +142,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (!mounted) return;
       setState(() => _photoBytes = bytes);
     } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Impossible d'accéder à la photo")),
-      );
+      _snack("Impossible d'accéder à la photo");
     }
   }
 
@@ -85,9 +164,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
 
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Profil mis à jour')),
-    );
+    _snack('Profil mis à jour');
     Navigator.pop(context);
   }
 
@@ -185,8 +262,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 hint: 'Laisser vide pour ne pas changer',
                 validator: (v) {
                   if (v == null || v.isEmpty) return null; // facultatif
-                  return v.length < 6 ? '6 caractères minimum' : null;
+                  return validateNewPassword(v);
                 },
+              ),
+              const SizedBox(height: 20),
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: _biometricAvailable
+                    ? SwitchListTile(
+                        value: _biometricEnabled,
+                        onChanged: _bioBusy ? null : _toggleBiometric,
+                        secondary: const Icon(Icons.fingerprint),
+                        title: const Text('Connexion biométrique'),
+                        subtitle: const Text(
+                          'Visage ou empreinte, selon votre téléphone',
+                        ),
+                      )
+                    : const ListTile(
+                        leading: Icon(Icons.fingerprint, color: Colors.black38),
+                        title: Text('Connexion biométrique'),
+                        subtitle: Text(
+                          'Disponible sur un téléphone avec visage ou empreinte enregistrés',
+                        ),
+                      ),
               ),
               const SizedBox(height: 24),
               FilledButton(

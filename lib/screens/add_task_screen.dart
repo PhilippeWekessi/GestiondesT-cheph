@@ -71,8 +71,39 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
     });
   }
 
+  /// Question posée à la création : la tâche démarre-t-elle maintenant ?
+  Future<TaskStatus?> _askStartNow() {
+    return showDialog<TaskStatus>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Démarrer la tâche ?'),
+        content: const Text('Voulez-vous démarrer cette tâche maintenant ?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, TaskStatus.todo),
+            child: const Text('Non, plus tard'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, TaskStatus.inProgress),
+            child: const Text(
+              'Oui, la démarrer',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+
+    TaskStatus status = widget.task?.status ?? TaskStatus.todo;
+    if (!_isEdit) {
+      final choice = await _askStartNow();
+      if (choice == null || !mounted) return; // fenêtre fermée : on n'enregistre pas
+      status = choice;
+    }
 
     setState(() => _saving = true);
     try {
@@ -82,6 +113,7 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
         content: _contentCtrl.text.trim(),
         date: _date!,
         priority: _priority,
+        status: status,
       );
 
       if (_isEdit) {
@@ -144,11 +176,11 @@ class _AddTaskScreenState extends State<AddTaskScreen> {
                 readOnly: true,
                 onTap: _pickDateTime,
                 decoration: const InputDecoration(
-                  labelText: 'Date et heure',
+                  labelText: 'Échéance (date limite)',
                   suffixIcon: Icon(Icons.event),
                 ),
                 validator: (_) =>
-                    _date == null ? "Choisissez la date et l'heure" : null,
+                    _date == null ? "Choisissez l'échéance de la tâche" : null,
               ),
               const SizedBox(height: 16),
               DropdownButtonFormField<Priority>(

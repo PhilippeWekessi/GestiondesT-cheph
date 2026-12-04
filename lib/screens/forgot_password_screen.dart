@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
+import '../utils/password_policy.dart';
 import '../widgets/password_field.dart';
+import '../widgets/password_strength_meter.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
@@ -146,13 +148,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                 PasswordField(
                   controller: _passwordCtrl,
                   label: 'Nouveau mot de passe',
-                  validator: (value) {
-                    if (value == null || value.length < 6) {
-                      return '6 caractères minimum';
-                    }
-                    return null;
-                  },
+                  validator: validateNewPassword,
                 ),
+                PasswordStrengthMeter(controller: _passwordCtrl),
                 const SizedBox(height: 16),
                 PasswordField(
                   controller: _confirmPasswordCtrl,

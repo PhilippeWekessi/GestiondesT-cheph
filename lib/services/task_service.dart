@@ -103,6 +103,19 @@ class TaskService {
     return Task.fromJson(_asMap(jsonDecode(res.body)));
   }
 
+  /// Changer seulement le statut (le serveur pose les dates de démarrage et de fin)
+  Future<Task> changeStatus(String id, TaskStatus status) async {
+    final headers = _headers();
+    final res = await _send(
+      () => http.patch(
+        _uri('/$id'),
+        headers: headers,
+        body: jsonEncode({'status': status.apiValue}),
+      ),
+    );
+    return Task.fromJson(_asMap(jsonDecode(res.body)));
+  }
+
   /// Supprimer une tâche
   Future<void> deleteTask(String id) async {
     final headers = _headers();

@@ -3,9 +3,9 @@ import 'package:intl/date_symbol_data_local.dart';
 
 import 'screens/login_screen.dart';
 import 'screens/task_list_screen.dart';
+import 'services/app_lock.dart';
 import 'services/auth_service.dart';
-import 'services/profile_photo_store.dart';
-import 'services/task_cache.dart';
+import 'services/secure_hive.dart';
 
 const Color kPrimary = Color(0xFF3F51B5);
 const Color kBackground = Color(0xFFF4F6FB);
@@ -13,9 +13,12 @@ const Color kBackground = Color(0xFFF4F6FB);
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('fr_FR');
-  await TaskCache.init();
-  await ProfilePhotoStore.init();
+  await SecureHive.init();
   final hasSession = await AuthService().restoreSession();
+
+  final appLock = AppLock()..start();
+  WidgetsBinding.instance.addPostFrameCallback((_) => appLock.lockOnLaunch());
+
   runApp(GestionTachesApp(hasSession: hasSession));
 }
 
@@ -29,6 +32,7 @@ class GestionTachesApp extends StatelessWidget {
     return MaterialApp(
       title: 'Gestion des Tâches',
       debugShowCheckedModeBanner: false,
+      navigatorKey: rootNavigatorKey,
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: kPrimary),

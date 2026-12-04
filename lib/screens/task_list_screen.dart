@@ -9,6 +9,7 @@ import '../services/task_cache.dart';
 import '../services/task_repository.dart';
 import '../services/task_service.dart';
 import '../widgets/priority_badge.dart';
+import '../widgets/status_badge.dart';
 import '../widgets/user_avatar.dart';
 import 'add_task_screen.dart';
 import 'login_screen.dart';
@@ -22,10 +23,15 @@ class TaskListScreen extends StatefulWidget {
   State<TaskListScreen> createState() => _TaskListScreenState();
 }
 
-class _TaskListScreenState extends State<TaskListScreen> {
+class _TaskListScreenState extends State<TaskListScreen>
+    with SingleTickerProviderStateMixin {
   final DateFormat _fmt = DateFormat('d MMM y, HH:mm', 'fr_FR');
   final TaskRepository _repository = TaskRepository();
   final TextEditingController _searchCtrl = TextEditingController();
+  late final TabController _tabs = TabController(
+    length: 1 + TaskStatus.values.length,
+    vsync: this,
+  );
 
   List<Task> _tasks = [];
   bool _loading = true;
@@ -34,6 +40,7 @@ class _TaskListScreenState extends State<TaskListScreen> {
 
   String _query = ''; // recherche par titre
   Priority? _filter; // null = toutes les priorités
+  TaskStatus? _statusFilter; // null = tous les statuts
 
   @override
   void initState() {
@@ -44,15 +51,34 @@ class _TaskListScreenState extends State<TaskListScreen> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _tabs.dispose();
     super.dispose();
   }
 
-  /// Tâches après application de la recherche et du filtre
+  bool get _hasActiveFilter =>
+      _query.isNotEmpty || _filter != null || _statusFilter != null;
+
+  /// Tâches après application de la recherche et des filtres
   List<Task> get _visibleTasks => _tasks.where((t) {
         final matchTitle = _query.isEmpty || t.title.toLowerCase().contains(_query);
         final matchPriority = _filter == null || t.priority == _filter;
-        return matchTitle && matchPriority;
+        final matchStatus = _statusFilter == null || t.status == _statusFilter;
+        return matchTitle && matchPriority && matchStatus;
       }).toList();
+
+  int _count(TaskStatus? status) => status == null
+      ? _tasks.length
+      : _tasks.where((t) => t.status == status).length;
+
+  void _resetFilters() {
+    _searchCtrl.clear();
+    _tabs.animateTo(0);
+    setState(() {
+      _query = '';
+      _filter = null;
+      _statusFilter = null;
+    });
+  }
 
   Future<void> _load() async {
     setState(() {
@@ -157,27 +183,71 @@ class _TaskListScreenState extends State<TaskListScreen> {
     );
   }
 
-  /// Puce de filtre (Toutes / Élevée / Moyenne / Basse)
-  Widget _chip(String label, Priority? value, Color color) {
+  /// Onglet de statut avec son compteur
+  Tab _statusTab(String label, int count) {
+    return Tab(
+      height: 44,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label),
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            decoration: BoxDecoration(
+              color: Colors.white24,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text('$count', style: const TextStyle(fontSize: 11)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Puce compacte de priorité (pastille de couleur + libellé)
+  Widget _priorityChip(String label, Priority? value) {
     final selected = _filter == value;
+    final color = value?.color ?? kPrimary;
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: ChoiceChip(
+        avatar: value == null
+            ? Icon(
+                Icons.flag_outlined,
+                size: 16,
+                color: selected ? kPrimary : Colors.black54,
+              )
+            : Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
         label: Text(label),
         selected: selected,
         showCheckmark: false,
-        selectedColor: color,
-        labelStyle: TextStyle(color: selected ? Colors.white : Colors.black87),
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: const StadiumBorder(),
+        side: BorderSide(color: selected ? color : const Color(0xFFD0D5E2)),
+        backgroundColor: Colors.white,
+        selectedColor: color.withValues(alpha: 0.14),
+        labelStyle: TextStyle(
+          fontSize: 13,
+          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+          color: Colors.black87,
+        ),
         onSelected: (_) => setState(() => _filter = value),
       ),
     );
   }
 
-  /// Barre de recherche + filtres de priorité
-  Widget _searchAndFilters() {
+  /// Recherche + priorités, alignées à gauche
+  Widget _searchAndPriority() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           TextField(
             controller: _searchCtrl,
@@ -197,17 +267,45 @@ class _TaskListScreenState extends State<TaskListScreen> {
                     ),
             ),
           ),
-          const SizedBox(height: 8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _chip('Toutes', null, kPrimary),
-                for (final p in Priority.values) _chip(p.label, p, p.color),
-              ],
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _priorityChip('Toutes priorités', null),
+                  for (final p in Priority.values) _priorityChip(p.label, p),
+                ],
+              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Nombre de résultats + réinitialisation
+  Widget _resultsBar(int count) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 8, 0),
+      child: SizedBox(
+        height: 36,
+        child: Row(
+          children: [
+            Text(
+              '$count tâche${count > 1 ? 's' : ''}',
+              style: const TextStyle(color: Colors.black54, fontSize: 13),
+            ),
+            const Spacer(),
+            if (_hasActiveFilter)
+              TextButton.icon(
+                onPressed: _resetFilters,
+                icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
+                label: const Text('Réinitialiser'),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -242,7 +340,7 @@ class _TaskListScreenState extends State<TaskListScreen> {
       child: tasks.isEmpty
           ? ListView(
               children: [
-                const SizedBox(height: 160),
+                const SizedBox(height: 140),
                 Center(
                   child: Text(
                     _tasks.isEmpty
@@ -254,15 +352,16 @@ class _TaskListScreenState extends State<TaskListScreen> {
             )
           : ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 90),
               itemCount: tasks.length,
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
                 final task = tasks[index];
+                final done = task.status == TaskStatus.done;
                 return ClipRRect(
                   borderRadius: BorderRadius.circular(12),
                   child: Material(
-                    color: Colors.white,
+                    color: done ? const Color(0xFFECEFF4) : Colors.white,
                     elevation: 1,
                     child: InkWell(
                       onTap: () => _openDetail(task),
@@ -282,18 +381,29 @@ class _TaskListScreenState extends State<TaskListScreen> {
                           children: [
                             Text(
                               task.title,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w600,
+                                decoration:
+                                    done ? TextDecoration.lineThrough : null,
+                                color: done ? Colors.black54 : Colors.black87,
                               ),
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              _fmt.format(task.date),
+                              'Échéance : ${_fmt.format(task.date)}',
                               style: const TextStyle(color: Colors.black54),
                             ),
                             const SizedBox(height: 6),
-                            PriorityBadge(priority: task.priority),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                PriorityBadge(priority: task.priority),
+                                StatusBadge(status: task.status),
+                                if (task.isOverdue) const OverdueBadge(),
+                              ],
+                            ),
                           ],
                         ),
                       ),
@@ -307,6 +417,8 @@ class _TaskListScreenState extends State<TaskListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final showFilters = !_loading && _error == null;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Mes tâches'),
@@ -327,11 +439,31 @@ class _TaskListScreenState extends State<TaskListScreen> {
             onPressed: _logout,
           ),
         ],
+        bottom: TabBar(
+          controller: _tabs,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white70,
+          indicatorColor: Colors.white,
+          dividerColor: Colors.transparent,
+          labelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+          unselectedLabelStyle: const TextStyle(fontSize: 14),
+          onTap: (i) => setState(
+            () => _statusFilter = i == 0 ? null : TaskStatus.values[i - 1],
+          ),
+          tabs: [
+            _statusTab('Toutes', _count(null)),
+            for (final s in TaskStatus.values)
+              _statusTab(s.filterLabel, _count(s)),
+          ],
+        ),
       ),
       body: Column(
         children: [
           if (_offline) _offlineBanner(),
-          if (!_loading && _error == null) _searchAndFilters(),
+          if (showFilters) _searchAndPriority(),
+          if (showFilters) _resultsBar(_visibleTasks.length),
           Expanded(child: _buildList()),
         ],
       ),

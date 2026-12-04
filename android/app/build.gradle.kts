@@ -35,7 +35,8 @@ android {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
         }
         release {
-            manifestPlaceholders["usesCleartextTraffic"] = "false"
+            // false par défaut ; le build de test GitHub l'active pour joindre ton PC en HTTP
+            manifestPlaceholders["usesCleartextTraffic"] = System.getenv("ALLOW_CLEARTEXT") ?: "false"
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")

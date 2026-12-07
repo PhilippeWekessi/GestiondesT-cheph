@@ -1,0 +1,34 @@
+[33m66f195d[m[33m ([m[1;36mHEAD[m[33m, [m[1;32msauvegarde-66f195d[m[33m)[m Met à jour Gradle pour Flutter
+ .github/workflows/build-apk.yml                    |   2 [32m+[m[31m-[m
+ android/app/build.gradle.kts                       |   3 [32m+[m[31m-[m
+ android/app/src/main/AndroidManifest.xml           |   1 [32m+[m
+ .../com/example/gestion_taches/MainActivity.kt     |   4 [32m+[m[31m-[m
+ android/app/src/main/res/values-night/styles.xml   |  15 [32m+[m[31m-[m
+ android/app/src/main/res/values/styles.xml         |  15 [32m+[m[31m-[m
+ android/gradle/wrapper/gradle-wrapper.properties   |   2 [32m+[m[31m-[m
+ lib/main.dart                                      |  12 [32m+[m[31m-[m
+ lib/models/task.dart                               |  61 [32m+++++[m[31m-[m
+ lib/screens/add_task_screen.dart                   |  38 [32m+++[m[31m-[m
+ lib/screens/forgot_password_screen.dart            |  12 [32m+[m[31m-[m
+ lib/screens/lock_screen.dart                       | 172 [32m+++++++++++++++++[m
+ lib/screens/login_screen.dart                      |  60 [32m+++++[m[31m-[m
+ lib/screens/profile_screen.dart                    | 117 [32m+++++++++++[m[31m-[m
+ lib/screens/register_screen.dart                   |   9 [32m+[m[31m-[m
+ lib/screens/task_detail_screen.dart                | 208 [32m+++++++++++++++[m[31m------[m
+ lib/screens/task_list_screen.dart                  | 180 [32m+++++++++++++++[m[31m---[m
+ lib/services/app_lock.dart                         |  65 [32m+++++++[m
+ lib/services/auth_service.dart                     |  79 [32m++++++[m[31m--[m
+ lib/services/biometric_service.dart                |  70 [32m+++++++[m
+ lib/services/profile_photo_store.dart              |  15 [32m+[m[31m-[m
+ lib/services/secure_hive.dart                      |  43 [32m+++++[m
+ lib/services/task_cache.dart                       |  13 [32m+[m[31m-[m
+ lib/services/task_service.dart                     |  13 [32m++[m
+ lib/utils/password_policy.dart                     |  21 [32m+++[m
+ lib/widgets/password_strength_meter.dart           |  93 [32m+++++++++[m
+ lib/widgets/status_badge.dart                      |  55 [32m++++++[m
+ macos/Flutter/GeneratedPluginRegistrant.swift      |   2 [32m+[m
+ pubspec.lock                                       |  40 [32m++++[m
+ pubspec.yaml                                       |   1 [32m+[m
+ windows/flutter/generated_plugin_registrant.cc     |   3 [32m+[m
+ windows/flutter/generated_plugins.cmake            |   1 [32m+[m
+ 32 files changed, 1246 insertions(+), 179 deletions(-)

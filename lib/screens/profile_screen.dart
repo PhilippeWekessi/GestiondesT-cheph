@@ -3,13 +3,15 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../main.dart';
 import '../models/user_profile.dart';
 import '../services/auth_service.dart';
 import '../services/biometric_service.dart';
 import '../services/profile_photo_store.dart';
-import '../utils/password_policy.dart';
-import '../widgets/password_field.dart';
+import '../services/task_cache.dart';
 import '../widgets/user_avatar.dart';
+import 'change_password_screen.dart';
+import 'login_screen.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -26,9 +28,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   late final TextEditingController _firstNameCtrl;
   late final TextEditingController _emailCtrl;
   late final TextEditingController _phoneCtrl;
-  final _pwdCtrl = TextEditingController();
 
   Uint8List? _photoBytes;
+  bool _saving = false;
   bool _biometricAvailable = false;
   bool _biometricEnabled = false;
   bool _bioBusy = false;
@@ -42,6 +44,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _emailCtrl = TextEditingController(text: u.email);
     _phoneCtrl = TextEditingController(text: u.phone);
     _photoBytes = u.photoBytes;
+    for (final c in [_lastNameCtrl, _firstNameCtrl, _emailCtrl, _phoneCtrl]) {
+      c.addListener(() => setState(() {}));
+    }
     _loadBiometric();
   }
 
@@ -51,9 +56,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
     _firstNameCtrl.dispose();
     _emailCtrl.dispose();
     _phoneCtrl.dispose();
-    _pwdCtrl.dispose();
     super.dispose();
   }
+
+  bool get _infoChanged {
+    final u = currentUser.value;
+    return _lastNameCtrl.text.trim() != u.lastName ||
+        _firstNameCtrl.text.trim() != u.firstName ||
+        _emailCtrl.text.trim().toLowerCase() != u.email.toLowerCase() ||
+        _phoneCtrl.text.trim() != u.phone;
+  }
+
+  bool get _photoChanged => !identical(_photoBytes, currentUser.value.photoBytes);
+
+  bool get _dirty => _infoChanged || _photoChanged;
 
   Future<void> _loadBiometric() async {
     final bio = BiometricService();
@@ -130,6 +146,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  /// Menu du bas : prendre une photo ou importer depuis la galerie
+  Future<void> _choosePhotoSource() async {
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Prendre une photo'),
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Importer depuis la galerie'),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (source != null) await _pickPhoto(source);
+  }
+
   Future<void> _pickPhoto(ImageSource source) async {
     try {
       final file = await _picker.pickImage(
@@ -148,28 +191,115 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
-
-    final accountEmail = currentUser.value.email;
-    final bytes = _photoBytes;
-    if (bytes != null) {
-      await ProfilePhotoStore.save(accountEmail, bytes);
+    setState(() => _saving = true);
+    try {
+      if (_infoChanged) {
+        await AuthService().updateProfile(
+          fullName:
+              '${_lastNameCtrl.text.trim()} ${_firstNameCtrl.text.trim()}',
+          phone: _phoneCtrl.text.trim(),
+          email: _emailCtrl.text.trim(),
+        );
+      }
+      final bytes = _photoBytes;
+      if (bytes != null && _photoChanged) {
+        await ProfilePhotoStore.save(currentUser.value.email, bytes);
+        currentUser.value = currentUser.value.copyWith(photoBytes: bytes);
+      }
+      if (!mounted) return;
+      _snack('Profil mis à jour');
+      Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _snack(e is AuthException ? e.message : 'Une erreur est survenue');
     }
+  }
 
-    currentUser.value = UserProfile(
-      lastName: _lastNameCtrl.text.trim(),
-      firstName: _firstNameCtrl.text.trim(),
-      email: _emailCtrl.text.trim(),
-      phone: _phoneCtrl.text.trim(),
-      photoBytes: bytes,
+  Future<bool> _confirm({
+    required String title,
+    required String message,
+    required String confirmLabel,
+    bool danger = false,
+  }) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Annuler'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(
+              confirmLabel,
+              style: TextStyle(
+                color: danger ? const Color(0xFFE53935) : null,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
+    return result == true;
+  }
 
+  Future<void> _logout() async {
+    final ok = await _confirm(
+      title: 'Se déconnecter',
+      message: 'Voulez-vous vraiment vous déconnecter ?',
+      confirmLabel: 'Se déconnecter',
+      danger: true,
+    );
+    if (!ok) return;
+    try {
+      await TaskCache().clear();
+      await AuthService().logout();
+    } catch (_) {}
     if (!mounted) return;
-    _snack('Profil mis à jour');
-    Navigator.pop(context);
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      (route) => false,
+    );
   }
 
   String? _required(String? v, String message) =>
       (v == null || v.trim().isEmpty) ? message : null;
+
+  Widget _card(List<Widget> children) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: children,
+      ),
+    );
+  }
+
+  Widget _sectionTitle(String text) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
+      child: Text(
+        text,
+        style: const TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+          color: Colors.black54,
+          letterSpacing: 0.4,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -179,122 +309,193 @@ class _ProfileScreenState extends State<ProfileScreen> {
       firstName: _firstNameCtrl.text,
       photoBytes: _photoBytes,
     );
+    final fullName =
+        '${_firstNameCtrl.text.trim()} ${_lastNameCtrl.text.trim()}'.trim();
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Mon profil')),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            children: [
-              UserAvatar(user: preview, radius: 55),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _pickPhoto(ImageSource.gallery),
-                      icon: const Icon(Icons.photo_library_outlined),
-                      label: const Text('Importer'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _pickPhoto(ImageSource.camera),
-                      icon: const Icon(Icons.photo_camera_outlined),
-                      label: const Text('Photo'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: _lastNameCtrl,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(labelText: 'Nom'),
-                      validator: (v) => _required(v, 'Nom requis'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextFormField(
-                      controller: _firstNameCtrl,
-                      textInputAction: TextInputAction.next,
-                      decoration: const InputDecoration(labelText: 'Prénom'),
-                      validator: (v) => _required(v, 'Prénom requis'),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _emailCtrl,
-                keyboardType: TextInputType.emailAddress,
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(labelText: 'Email'),
-                validator: (v) {
-                  final value = v?.trim() ?? '';
-                  if (value.isEmpty) return "L'email est obligatoire";
-                  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(value)) {
-                    return 'Email invalide';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _phoneCtrl,
-                keyboardType: TextInputType.phone,
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(labelText: 'Téléphone'),
-                validator: (v) => _required(v, 'Le téléphone est obligatoire'),
-              ),
-              const SizedBox(height: 16),
-              PasswordField(
-                controller: _pwdCtrl,
-                label: 'Nouveau mot de passe',
-                hint: 'Laisser vide pour ne pas changer',
-                validator: (v) {
-                  if (v == null || v.isEmpty) return null; // facultatif
-                  return validateNewPassword(v);
-                },
-              ),
-              const SizedBox(height: 20),
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: _biometricAvailable
-                    ? SwitchListTile(
-                        value: _biometricEnabled,
-                        onChanged: _bioBusy ? null : _toggleBiometric,
-                        secondary: const Icon(Icons.fingerprint),
-                        title: const Text('Connexion biométrique'),
-                        subtitle: const Text(
-                          'Visage ou empreinte, selon votre téléphone',
+    return PopScope(
+      canPop: !_dirty,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final leave = await _confirm(
+          title: 'Modifications non enregistrées',
+          message: 'Voulez-vous quitter sans enregistrer vos modifications ?',
+          confirmLabel: 'Quitter',
+          danger: true,
+        );
+        if (leave && mounted) Navigator.pop(context);
+      },
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Mon profil')),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: GestureDetector(
+                    onTap: _choosePhotoSource,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        UserAvatar(user: preview, radius: 55),
+                        Positioned(
+                          right: 0,
+                          bottom: 0,
+                          child: Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: kPrimary,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 3),
+                            ),
+                            child: const Icon(
+                              Icons.photo_camera,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                          ),
                         ),
-                      )
-                    : const ListTile(
-                        leading: Icon(Icons.fingerprint, color: Colors.black38),
-                        title: Text('Connexion biométrique'),
-                        subtitle: Text(
-                          'Disponible sur un téléphone avec visage ou empreinte enregistrés',
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  fullName,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  currentUser.value.email,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.black54),
+                ),
+                _sectionTitle('INFORMATIONS PERSONNELLES'),
+                _card([
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _lastNameCtrl,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(labelText: 'Nom'),
+                          validator: (v) => _required(v, 'Nom requis'),
                         ),
                       ),
-              ),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: _save,
-                child: const Text('Enregistrer les modifications'),
-              ),
-            ],
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _firstNameCtrl,
+                          textInputAction: TextInputAction.next,
+                          decoration:
+                              const InputDecoration(labelText: 'Prénom'),
+                          validator: (v) => _required(v, 'Prénom requis'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    textInputAction: TextInputAction.next,
+                    decoration: const InputDecoration(labelText: 'Email'),
+                    validator: (v) {
+                      final value = v?.trim() ?? '';
+                      if (value.isEmpty) return "L'email est obligatoire";
+                      if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                          .hasMatch(value)) {
+                        return 'Email invalide';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    textInputAction: TextInputAction.done,
+                    decoration: const InputDecoration(labelText: 'Téléphone'),
+                    validator: (v) =>
+                        _required(v, 'Le téléphone est obligatoire'),
+                  ),
+                ]),
+                const SizedBox(height: 16),
+                FilledButton(
+                  onPressed: (_dirty && !_saving) ? _save : null,
+                  child: _saving
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Enregistrer les modifications'),
+                ),
+                _sectionTitle('SÉCURITÉ'),
+                Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.lock_outline),
+                        title: const Text('Changer le mot de passe'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ChangePasswordScreen(),
+                          ),
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      _biometricAvailable
+                          ? SwitchListTile(
+                              value: _biometricEnabled,
+                              onChanged: _bioBusy ? null : _toggleBiometric,
+                              secondary: const Icon(Icons.fingerprint),
+                              title: const Text('Connexion biométrique'),
+                              subtitle: const Text(
+                                'Visage ou empreinte, selon votre téléphone',
+                              ),
+                            )
+                          : const ListTile(
+                              leading: Icon(
+                                Icons.fingerprint,
+                                color: Colors.black38,
+                              ),
+                              title: Text('Connexion biométrique'),
+                              subtitle: Text(
+                                'Disponible sur un téléphone avec visage ou empreinte enregistrés',
+                              ),
+                            ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 28),
+                OutlinedButton.icon(
+                  onPressed: _logout,
+                  icon: const Icon(Icons.logout),
+                  label: const Text('Se déconnecter'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFE53935),
+                    side: const BorderSide(color: Color(0xFFE53935)),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+            ),
           ),
         ),
       ),

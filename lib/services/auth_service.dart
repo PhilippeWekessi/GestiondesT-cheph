@@ -248,6 +248,102 @@ class AuthService {
     return message;
   }
 
+    /// Enregistre le nom, le téléphone et l'email sur le serveur
+  Future<void> updateProfile({
+    required String fullName,
+    required String phone,
+    required String email,
+  }) async {
+    final oldEmail = currentUser.value.email;
+    final photo = currentUser.value.photoBytes;
+
+    final session = await _patch('me', {
+      'fullName': fullName,
+      'phone': phone,
+      'email': email,
+    });
+    await _startSession(session);
+
+    final newEmail = currentUser.value.email;
+    if (newEmail.toLowerCase() != oldEmail.toLowerCase()) {
+      // L'email a changé : la photo et la biométrie suivent le compte
+      if (photo != null) await ProfilePhotoStore.save(newEmail, photo);
+      final bio = BiometricService();
+      final account = await bio.account();
+      if (account != null &&
+          account.email.toLowerCase() == oldEmail.toLowerCase()) {
+        await bio.saveAccount(newEmail, account.deviceToken);
+      }
+    }
+    if (photo != null) {
+      currentUser.value = currentUser.value.copyWith(photoBytes: photo);
+    }
+  }
+
+  /// Change le mot de passe (l'ancien est vérifié par le serveur)
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    await _post('change-password', {
+      'currentPassword': currentPassword,
+      'newPassword': newPassword,
+    }, authorized: true);
+
+    // Le serveur a désactivé la biométrie des appareils : on l'oublie ici aussi
+    final bio = BiometricService();
+    final account = await bio.account();
+    if (account != null &&
+        account.email.toLowerCase() == currentUser.value.email.toLowerCase()) {
+      await bio.clear();
+    }
+  }
+
+  Future<Map<String, dynamic>> _patch(
+    String path,
+    Map<String, dynamic> payload,
+  ) async {
+    late final http.Response response;
+    try {
+      final request = http.Request('PATCH', _uri(path))
+        ..headers.addAll({
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          if (_token != null) 'Authorization': 'Bearer $_token',
+        })
+        ..body = jsonEncode(payload);
+      response = await http.Response.fromStream(
+        await request.send().timeout(const Duration(seconds: 10)),
+      );
+    } catch (_) {
+      throw const AuthException('Impossible de joindre le serveur');
+    }
+
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(response.body);
+    } on FormatException {
+      throw AuthException(
+        'Erreur serveur (${response.statusCode})',
+        statusCode: response.statusCode,
+      );
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final message =
+          decoded is Map<String, dynamic> ? decoded['message'] : null;
+      throw AuthException(
+        message is String ? message : 'Erreur serveur (${response.statusCode})',
+        statusCode: response.statusCode,
+      );
+    }
+    if (decoded is! Map<String, dynamic> ||
+        decoded['token'] is! String ||
+        decoded['user'] is! Map<String, dynamic>) {
+      throw const AuthException('Réponse inattendue du serveur');
+    }
+    return decoded;
+  }
   /// Déconnexion : la biométrie de l'appareil reste activée pour la reconnexion
   Future<void> logout() async {
     try {

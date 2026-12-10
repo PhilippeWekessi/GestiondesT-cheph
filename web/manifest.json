@@ -1,11 +1,11 @@
 {
-    "name": "gestion_taches",
-    "short_name": "gestion_taches",
+    "name": "Gestion des Tâches",
+    "short_name": "Tâches",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F4F6FB",
+    "theme_color": "#3F51B5",
+    "description": "Gérez vos tâches, même hors ligne.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

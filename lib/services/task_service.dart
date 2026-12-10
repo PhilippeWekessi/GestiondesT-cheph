@@ -24,7 +24,7 @@ String errorMessage(Object e) =>
 class TaskService {
   static const String _tasksPath = '/task';
 
-  static const Duration _timeout = Duration(seconds: 10);
+  static const Duration _timeout = Duration(seconds: 60);
   static const Map<String, String> _baseHeaders = {
     'Content-Type': 'application/json',
     'Accept': 'application/json',

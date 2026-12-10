@@ -189,7 +189,7 @@ class AuthService {
             },
             body: jsonEncode(payload),
           )
-          .timeout(const Duration(seconds: 10));
+          .timeout(const Duration(seconds: 60));
     } catch (_) {
       throw const AuthException('Impossible de joindre le serveur');
     }
@@ -313,7 +313,7 @@ class AuthService {
         })
         ..body = jsonEncode(payload);
       response = await http.Response.fromStream(
-        await request.send().timeout(const Duration(seconds: 10)),
+        await request.send().timeout(const Duration(seconds: 60)),
       );
     } catch (_) {
       throw const AuthException('Impossible de joindre le serveur');

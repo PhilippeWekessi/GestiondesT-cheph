@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -31,8 +32,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Uint8List? _photoBytes;
   bool _saving = false;
-  bool _biometricAvailable = false;
-  bool _biometricEnabled = false;
+
+  Set<BiometricMethod> _availableMethods = {};
+  BiometricMethod? _activeMethod; // une seule méthode à la fois
   bool _bioBusy = false;
 
   @override
@@ -73,14 +75,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _loadBiometric() async {
     final bio = BiometricService();
-    final available = await bio.isAvailable();
+    final methods = await bio.availableMethods();
     final account = await bio.account();
-    final enabled = account != null &&
-        account.email.toLowerCase() == currentUser.value.email.toLowerCase();
     if (!mounted) return;
     setState(() {
-      _biometricAvailable = available;
-      _biometricEnabled = enabled;
+      _availableMethods = methods;
+      _activeMethod = (account != null &&
+              account.email.toLowerCase() ==
+                  currentUser.value.email.toLowerCase())
+          ? account.method
+          : null;
     });
   }
 
@@ -117,7 +121,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Future<void> _toggleBiometric(bool value) async {
+  /// Active une méthode (la précédente est remplacée) ou désactive la méthode active
+  Future<void> _toggleBiometric(BiometricMethod method, bool value) async {
     if (_bioBusy) return;
     setState(() => _bioBusy = true);
     try {
@@ -125,18 +130,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
         final password = await _askPassword();
         if (password == null || password.isEmpty) return;
         final ok = await BiometricService().authenticate(
-          'Confirmez avec votre visage ou votre empreinte',
+          method == BiometricMethod.fingerprint
+              ? 'Confirmez avec votre empreinte digitale'
+              : 'Confirmez avec votre visage',
         );
         if (!ok) {
           _snack('Vérification biométrique annulée');
           return;
         }
-        await AuthService().enableBiometric(password);
-        if (mounted) setState(() => _biometricEnabled = true);
-        _snack('Connexion biométrique activée');
+        await AuthService().enableBiometric(password, method);
+        if (mounted) setState(() => _activeMethod = method);
+        _snack(
+          method == BiometricMethod.fingerprint
+              ? 'Connexion par empreinte digitale activée'
+              : 'Connexion par visage activée',
+        );
       } else {
         await AuthService().disableBiometric();
-        if (mounted) setState(() => _biometricEnabled = false);
+        if (mounted) setState(() => _activeMethod = null);
         _snack('Connexion biométrique désactivée');
       }
     } catch (e) {
@@ -192,6 +203,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() => _saving = true);
+    var photoWarning = false;
     try {
       if (_infoChanged) {
         await AuthService().updateProfile(
@@ -205,9 +217,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
       if (bytes != null && _photoChanged) {
         await ProfilePhotoStore.save(currentUser.value.email, bytes);
         currentUser.value = currentUser.value.copyWith(photoBytes: bytes);
+        try {
+          await AuthService().uploadPhoto(bytes);
+        } catch (_) {
+          photoWarning = true; // gardée sur cet appareil seulement
+        }
       }
       if (!mounted) return;
-      _snack('Profil mis à jour');
+      _snack(
+        photoWarning
+            ? "Profil mis à jour, mais la photo n'a pas pu être envoyée au serveur"
+            : 'Profil mis à jour',
+      );
       Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
@@ -298,6 +319,44 @@ class _ProfileScreenState extends State<ProfileScreen> {
           letterSpacing: 0.4,
         ),
       ),
+    );
+  }
+
+  /// Une ligne par méthode : coche verte quand elle est active
+  Widget _methodTile(BiometricMethod method) {
+    final isFingerprint = method == BiometricMethod.fingerprint;
+    final available = _availableMethods.contains(method);
+    final active = _activeMethod == method;
+
+    final String subtitle;
+    if (kIsWeb) {
+      subtitle =
+          "Disponible dans l'application Android installée, pas dans le navigateur";
+    } else if (!available) {
+      subtitle = 'Non disponible sur cet appareil';
+    } else if (active) {
+      subtitle = 'Activée : proposée sur la page de connexion';
+    } else {
+      subtitle = 'Une seule méthode peut être activée à la fois';
+    }
+
+    return SwitchListTile(
+      value: active,
+      onChanged: (!available || _bioBusy)
+          ? null
+          : (v) => _toggleBiometric(method, v),
+      secondary: Icon(
+        active
+            ? Icons.check_circle
+            : (isFingerprint ? Icons.fingerprint : Icons.face),
+        color: active
+            ? const Color(0xFF43A047)
+            : (available ? null : Colors.black38),
+      ),
+      title: Text(
+        isFingerprint ? 'Connexion par empreinte digitale' : 'Connexion par visage',
+      ),
+      subtitle: Text(subtitle),
     );
   }
 
@@ -460,26 +519,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ),
                       const Divider(height: 1),
-                      _biometricAvailable
-                          ? SwitchListTile(
-                              value: _biometricEnabled,
-                              onChanged: _bioBusy ? null : _toggleBiometric,
-                              secondary: const Icon(Icons.fingerprint),
-                              title: const Text('Connexion biométrique'),
-                              subtitle: const Text(
-                                'Visage ou empreinte, selon votre téléphone',
-                              ),
-                            )
-                          : const ListTile(
-                              leading: Icon(
-                                Icons.fingerprint,
-                                color: Colors.black38,
-                              ),
-                              title: Text('Connexion biométrique'),
-                              subtitle: Text(
-                                'Disponible sur un téléphone avec visage ou empreinte enregistrés',
-                              ),
-                            ),
+                      _methodTile(BiometricMethod.fingerprint),
+                      const Divider(height: 1),
+                      _methodTile(BiometricMethod.face),
                     ],
                   ),
                 ),

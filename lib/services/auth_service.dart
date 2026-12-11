@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -26,6 +28,8 @@ class AuthService {
 
   static const _storage = FlutterSecureStorage();
   static const _sessionKey = 'auth_session';
+  // Le backend gratuit peut mettre une minute à se réveiller
+  static const Duration _timeout = Duration(seconds: 60);
 
   String? _token;
   String? get token => _token;
@@ -59,6 +63,7 @@ class AuthService {
       currentUser.value = profile.copyWith(
         photoBytes: ProfilePhotoStore.load(profile.email),
       );
+      unawaited(_syncPhoto());
       return true;
     } on FormatException {
       await logout();
@@ -75,7 +80,7 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    await _request('register', {
+    await _post('register', {
       'fullName': fullName,
       'phone': phone,
       'email': email,
@@ -87,10 +92,9 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    final session = await _request('login', {
-      'email': email,
-      'password': password,
-    });
+    final session = _session(
+      await _post('login', {'email': email, 'password': password}),
+    );
     await _startSession(session);
   }
 
@@ -105,10 +109,12 @@ class AuthService {
     if (!ok) throw const AuthException('Vérification biométrique annulée');
 
     try {
-      final session = await _request('biometric/login', {
-        'email': account.email,
-        'deviceToken': account.deviceToken,
-      });
+      final session = _session(
+        await _post('biometric/login', {
+          'email': account.email,
+          'deviceToken': account.deviceToken,
+        }),
+      );
       await _startSession(session);
     } on AuthException catch (e) {
       // Jeton refusé par le serveur : on désactive la fonction sur cet appareil
@@ -118,7 +124,7 @@ class AuthService {
   }
 
   /// Active la connexion biométrique sur cet appareil (mot de passe demandé)
-  Future<void> enableBiometric(String password) async {
+  Future<void> enableBiometric(String password, BiometricMethod method) async {
     final res = await _post(
       'biometric/enable',
       {'password': password},
@@ -128,7 +134,11 @@ class AuthService {
     if (deviceToken is! String) {
       throw const AuthException('Réponse inattendue du serveur');
     }
-    await BiometricService().saveAccount(currentUser.value.email, deviceToken);
+    await BiometricService().saveAccount(
+      currentUser.value.email,
+      deviceToken,
+      method,
+    );
   }
 
   Future<void> disableBiometric() async {
@@ -138,6 +148,86 @@ class AuthService {
       // Même si le serveur est injoignable, l'appareil oublie son jeton
     }
     await BiometricService().clear();
+  }
+
+  /// Enregistre le nom, le téléphone et l'email sur le serveur
+  Future<void> updateProfile({
+    required String fullName,
+    required String phone,
+    required String email,
+  }) async {
+    final oldEmail = currentUser.value.email;
+    final photo = currentUser.value.photoBytes;
+
+    final session = _session(
+      await _call('PATCH', 'me', {
+        'fullName': fullName,
+        'phone': phone,
+        'email': email,
+      }, authorized: true),
+    );
+    await _startSession(session);
+
+    final newEmail = currentUser.value.email;
+    if (newEmail.toLowerCase() != oldEmail.toLowerCase()) {
+      // L'email a changé : la photo et la biométrie suivent le compte
+      if (photo != null) await ProfilePhotoStore.save(newEmail, photo);
+      final bio = BiometricService();
+      final account = await bio.account();
+      if (account != null &&
+          account.email.toLowerCase() == oldEmail.toLowerCase()) {
+        await bio.saveAccount(newEmail, account.deviceToken, account.method);
+      }
+    }
+    if (photo != null) {
+      currentUser.value = currentUser.value.copyWith(photoBytes: photo);
+    }
+  }
+
+  /// Change le mot de passe (l'ancien est vérifié par le serveur)
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    await _post('change-password', {
+      'currentPassword': currentPassword,
+      'newPassword': newPassword,
+    }, authorized: true);
+
+    // Le serveur a désactivé la biométrie des appareils : on l'oublie ici aussi
+    final bio = BiometricService();
+    final account = await bio.account();
+    if (account != null &&
+        account.email.toLowerCase() == currentUser.value.email.toLowerCase()) {
+      await bio.clear();
+    }
+  }
+
+  /// Envoie la photo de profil au serveur pour qu'elle suive le compte
+  Future<void> uploadPhoto(Uint8List bytes) async {
+    await _call('PUT', 'me/photo', {
+      'photo': base64Encode(bytes),
+    }, authorized: true);
+  }
+
+  /// Récupère la photo du serveur ; si le serveur n'en a pas mais que cet
+  /// appareil en a une, elle lui est envoyée.
+  Future<void> _syncPhoto() async {
+    try {
+      final res = await _call('GET', 'me/photo', null, authorized: true);
+      final email = currentUser.value.email;
+      final remote = res['photo'];
+      if (remote is String && remote.isNotEmpty) {
+        final bytes = base64Decode(remote);
+        await ProfilePhotoStore.save(email, bytes);
+        currentUser.value = currentUser.value.copyWith(photoBytes: bytes);
+      } else {
+        final local = ProfilePhotoStore.load(email);
+        if (local != null) await uploadPhoto(local);
+      }
+    } catch (_) {
+      // Hors ligne ou serveur en veille : on garde la copie locale
+    }
   }
 
   Future<void> _startSession(Map<String, dynamic> session) async {
@@ -157,13 +247,10 @@ class AuthService {
     currentUser.value = profile.copyWith(
       photoBytes: ProfilePhotoStore.load(profile.email),
     );
+    unawaited(_syncPhoto());
   }
 
-  Future<Map<String, dynamic>> _request(
-    String path,
-    Map<String, dynamic> payload,
-  ) async {
-    final decoded = await _post(path, payload);
+  Map<String, dynamic> _session(Map<String, dynamic> decoded) {
     if (decoded['token'] is! String ||
         decoded['user'] is! Map<String, dynamic>) {
       throw const AuthException('Réponse inattendue du serveur');
@@ -175,21 +262,28 @@ class AuthService {
     String path,
     Map<String, dynamic> payload, {
     bool authorized = false,
+  }) =>
+      _call('POST', path, payload, authorized: authorized);
+
+  /// Un seul endroit pour tous les appels au serveur (GET, POST, PATCH, PUT)
+  Future<Map<String, dynamic>> _call(
+    String method,
+    String path,
+    Map<String, dynamic>? payload, {
+    bool authorized = false,
   }) async {
     late final http.Response response;
     try {
-      response = await http
-          .post(
-            _uri(path),
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-              if (authorized && _token != null)
-                'Authorization': 'Bearer $_token',
-            },
-            body: jsonEncode(payload),
-          )
-          .timeout(const Duration(seconds: 60));
+      final request = http.Request(method, _uri(path))
+        ..headers.addAll({
+          'Accept': 'application/json',
+          if (payload != null) 'Content-Type': 'application/json',
+          if (authorized && _token != null) 'Authorization': 'Bearer $_token',
+        });
+      if (payload != null) request.body = jsonEncode(payload);
+      response = await http.Response.fromStream(
+        await request.send().timeout(_timeout),
+      );
     } catch (_) {
       throw const AuthException('Impossible de joindre le serveur');
     }
@@ -248,102 +342,6 @@ class AuthService {
     return message;
   }
 
-    /// Enregistre le nom, le téléphone et l'email sur le serveur
-  Future<void> updateProfile({
-    required String fullName,
-    required String phone,
-    required String email,
-  }) async {
-    final oldEmail = currentUser.value.email;
-    final photo = currentUser.value.photoBytes;
-
-    final session = await _patch('me', {
-      'fullName': fullName,
-      'phone': phone,
-      'email': email,
-    });
-    await _startSession(session);
-
-    final newEmail = currentUser.value.email;
-    if (newEmail.toLowerCase() != oldEmail.toLowerCase()) {
-      // L'email a changé : la photo et la biométrie suivent le compte
-      if (photo != null) await ProfilePhotoStore.save(newEmail, photo);
-      final bio = BiometricService();
-      final account = await bio.account();
-      if (account != null &&
-          account.email.toLowerCase() == oldEmail.toLowerCase()) {
-        await bio.saveAccount(newEmail, account.deviceToken);
-      }
-    }
-    if (photo != null) {
-      currentUser.value = currentUser.value.copyWith(photoBytes: photo);
-    }
-  }
-
-  /// Change le mot de passe (l'ancien est vérifié par le serveur)
-  Future<void> changePassword({
-    required String currentPassword,
-    required String newPassword,
-  }) async {
-    await _post('change-password', {
-      'currentPassword': currentPassword,
-      'newPassword': newPassword,
-    }, authorized: true);
-
-    // Le serveur a désactivé la biométrie des appareils : on l'oublie ici aussi
-    final bio = BiometricService();
-    final account = await bio.account();
-    if (account != null &&
-        account.email.toLowerCase() == currentUser.value.email.toLowerCase()) {
-      await bio.clear();
-    }
-  }
-
-  Future<Map<String, dynamic>> _patch(
-    String path,
-    Map<String, dynamic> payload,
-  ) async {
-    late final http.Response response;
-    try {
-      final request = http.Request('PATCH', _uri(path))
-        ..headers.addAll({
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          if (_token != null) 'Authorization': 'Bearer $_token',
-        })
-        ..body = jsonEncode(payload);
-      response = await http.Response.fromStream(
-        await request.send().timeout(const Duration(seconds: 60)),
-      );
-    } catch (_) {
-      throw const AuthException('Impossible de joindre le serveur');
-    }
-
-    dynamic decoded;
-    try {
-      decoded = jsonDecode(response.body);
-    } on FormatException {
-      throw AuthException(
-        'Erreur serveur (${response.statusCode})',
-        statusCode: response.statusCode,
-      );
-    }
-
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      final message =
-          decoded is Map<String, dynamic> ? decoded['message'] : null;
-      throw AuthException(
-        message is String ? message : 'Erreur serveur (${response.statusCode})',
-        statusCode: response.statusCode,
-      );
-    }
-    if (decoded is! Map<String, dynamic> ||
-        decoded['token'] is! String ||
-        decoded['user'] is! Map<String, dynamic>) {
-      throw const AuthException('Réponse inattendue du serveur');
-    }
-    return decoded;
-  }
   /// Déconnexion : la biométrie de l'appareil reste activée pour la reconnexion
   Future<void> logout() async {
     try {

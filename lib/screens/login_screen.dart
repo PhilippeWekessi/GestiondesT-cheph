@@ -20,7 +20,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _emailCtrl = TextEditingController();
   final _pwdCtrl = TextEditingController();
   bool _submitting = false;
-  bool _biometricReady = false;
+  BiometricMethod? _biometricMethod;
 
   @override
   void initState() {
@@ -38,8 +38,12 @@ class _LoginScreenState extends State<LoginScreen> {
   /// Le bouton biométrique n'apparaît que si la fonction est activée sur cet appareil
   Future<void> _checkBiometric() async {
     final bio = BiometricService();
-    final ready = await bio.isAvailable() && await bio.account() != null;
-    if (mounted) setState(() => _biometricReady = ready);
+    final account = await bio.account();
+    final available = account != null && await bio.isAvailable();
+    if (!mounted) return;
+    setState(() {
+      _biometricMethod = (available && account != null) ? account.method : null;
+    });
   }
 
   void _goToTasks() {
@@ -169,12 +173,20 @@ class _LoginScreenState extends State<LoginScreen> {
                           )
                         : const Text('Se connecter'),
                   ),
-                  if (_biometricReady) ...[
+                  if (_biometricMethod != null) ...[
                     const SizedBox(height: 10),
                     OutlinedButton.icon(
                       onPressed: _submitting ? null : _loginWithBiometric,
-                      icon: const Icon(Icons.fingerprint),
-                      label: const Text('Se connecter avec la biométrie'),
+                      icon: Icon(
+                        _biometricMethod == BiometricMethod.face
+                            ? Icons.face
+                            : Icons.fingerprint,
+                      ),
+                      label: Text(
+                        _biometricMethod == BiometricMethod.face
+                            ? 'Se connecter avec le visage'
+                            : "Se connecter avec l'empreinte digitale",
+                      ),
                     ),
                   ],
                   const SizedBox(height: 8),
